@@ -1,11 +1,25 @@
 <?php
-$host = 'localhost';
-$user = 'root';
-$pass = '';
-$db   = 'rentalfilm_db';
+class Database {
+    private $host = "localhost";
+    private $db_name = "rental_film"; 
+    private $username = "root";
+    private $password = "";
+    public $conn;
 
-$conn = new mysqli($host, $user, $pass, $db);
-if ($conn->connect_error) {
-  die('Koneksi gagal: ' . $conn->connect_error);
+    public function getConnection() {
+        $this->conn = null;
+        try {
+            $this->conn = new PDO(
+                "mysql:host=" . $this->host . ";dbname=" . $this->db_name,
+                $this->username,
+                $this->password
+            );
+            $this->conn->exec("set names utf8");
+        } catch (PDOException $exception) {
+            echo "Koneksi error: " . $exception->getMessage();
+        }
+
+        return $this->conn;
+    }
 }
-$conn->set_charset('utf8mb4');
+?>
