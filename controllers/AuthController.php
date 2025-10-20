@@ -20,8 +20,11 @@ if (session_status() === PHP_SESSION_NONE) {
 }
 
 /* ===== 2) DB connection ===== */
-require_once __DIR__ . '/../includes/config.php'; // $conn (mysqli)
-if (!isset($conn) || !($conn instanceof mysqli)) {
+require_once __DIR__ . '/../config/database.php';
+$database = new Database();
+$conn = $database->getConnection();
+
+if (!$conn) {
   http_response_code(500);
   exit('Database connection not found.');
 }
@@ -58,7 +61,7 @@ switch ($action) {
  * Register user baru.
  * Expect POST: name, identity (email/noHP), password
  */
-function handle_register(mysqli $conn): void {
+function handle_register(PDO $conn): void {
   if ($_SERVER['REQUEST_METHOD'] !== 'POST') back('../views/register.php');
 
   $name  = trim($_POST['name'] ?? '');
@@ -73,30 +76,33 @@ function handle_register(mysqli $conn): void {
 
   // unique email
   $stmt = $conn->prepare("SELECT id FROM users WHERE email = ? LIMIT 1");
-  $stmt->bind_param('s', $email);
-  $stmt->execute(); $stmt->store_result();
-  if ($stmt->num_rows > 0) { $stmt->close(); flash('error','Email sudah terdaftar.'); back('../views/register.php'); }
-  $stmt->close();
+  $stmt->execute([$email]);
+  if ($stmt->rowCount() > 0) { 
+    flash('error','Email sudah terdaftar.'); 
+    back('../views/register.php'); 
+  }
 
   $hash = password_hash($pass, PASSWORD_DEFAULT);
 
   // created_at is DATETIME, set explicitly with NOW()
-  $stmt = $conn->prepare("INSERT INTO users (name, email, password, role, created_at) VALUES (?, ?, ?, 'user', NOW())");
-  $stmt->bind_param('sss', $name, $email, $hash);
-
-  if (!$stmt->execute()) { $msg = 'Gagal mendaftar. '.$stmt->error; $stmt->close(); flash('error',$msg); back('../views/register.php'); }
-  $stmt->close();
-
-  unset($_SESSION['old_register']);
-  flash('success','Pendaftaran berhasil. Silakan masuk.');
-  back('../views/login.php');
+  try {
+    $stmt = $conn->prepare("INSERT INTO users (name, email, password, role, created_at) VALUES (?, ?, ?, 'user', NOW())");
+    $stmt->execute([$name, $email, $hash]);
+    
+    unset($_SESSION['old_register']);
+    flash('success','Pendaftaran berhasil. Silakan masuk.');
+    back('../views/login.php');
+  } catch (PDOException $e) {
+    flash('error', 'Gagal mendaftar. ' . $e->getMessage());
+    back('../views/register.php');
+  }
 }
 
 /**
  * Login dengan email/noHP + password.
  * Expect POST: identity, password
  */
-function handle_login(mysqli $conn): void {
+function handle_login(PDO $conn): void {
   if ($_SERVER['REQUEST_METHOD'] !== 'POST') back('../views/login.php');
 
   $email = trim($_POST['identity'] ?? '');
@@ -109,11 +115,9 @@ function handle_login(mysqli $conn): void {
     back('../views/login.php');
   }
 
-  $stmt = $conn->prepare("SELECT id,name,email,password,role FROM users WHERE email = ? LIMIT 1");
-  $stmt->bind_param('s', $email);
-  $stmt->execute();
-  $user = $stmt->get_result()->fetch_assoc();
-  $stmt->close();
+  $stmt = $conn->prepare("SELECT id, name, email, password, role FROM users WHERE email = ? LIMIT 1");
+  $stmt->execute([$email]);
+  $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
   if (!$user || !password_verify($pass, $user['password'])) {
     flash('error','Email atau password salah.');
@@ -121,13 +125,14 @@ function handle_login(mysqli $conn): void {
   }
 
   session_regenerate_id(true);
-  $_SESSION['user'] = [
-    'id'=>(int)$user['id'], 'name'=>$user['name'], 'email'=>$user['email'], 'role'=>$user['role'],
-  ];
+  $_SESSION['user_id'] = (int)$user['id'];
+  $_SESSION['user_name'] = $user['name'];
+  $_SESSION['user_email'] = $user['email'];
+  $_SESSION['role'] = $user['role'];
+  
   unset($_SESSION['old_email']);
 
-  $target = ($user['role']==='admin') ? '../views/admin/dashboard.php' : '../views/dashboard.php';
-  if (!file_exists(__DIR__.'/../views/dashboard.php')) $target = '../index.php';
+  $target = ($user['role']==='admin') ? '../views/admin/dashboard.php' : '../views/user/dashboard.php';
   back($target);
 }
 
